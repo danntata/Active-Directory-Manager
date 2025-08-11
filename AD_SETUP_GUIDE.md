@@ -156,6 +156,18 @@ Test-WSMan -ComputerName "YourServerIP" -Credential (Get-Credential)
 4. Click **Create Job**
 5. Run immediately or wait for scheduled execution
 
+### Creating Restore Jobs
+
+1. Navigate to the **Restore** tab
+2. Select a connected server
+3. Configure the restore job:
+   - **Job Name**: Descriptive name for the restore operation
+   - **Restore Type**: Choose from System State, AD Objects, or Full
+   - **Backup Source Path**: Path to the backup folder (e.g., `C:\ADBackups\2025-01-11_120000`)
+4. Review available backup versions for the selected server
+5. Click **Create Restore Job**
+6. Run the restore job when ready (confirmation dialog will appear)
+
 ### Executing PowerShell Commands
 
 1. Navigate to the **PowerShell** tab
@@ -165,12 +177,12 @@ Test-WSMan -ComputerName "YourServerIP" -Credential (Get-Credential)
 5. Click **Execute**
 6. View output in the results area
 
-### Monitoring Backups
+### Monitoring Operations
 
 1. Navigate to the **Monitoring** tab
-2. View backup history with timestamps
-3. Check job status and success rates
-4. Click **View Output** to see detailed logs
+2. Switch between **Backup History** and **Restore History** tabs
+3. View operation status and timestamps
+4. Click **View Output** or **View Details** to see detailed logs
 
 ## 🔒 Security Considerations
 
