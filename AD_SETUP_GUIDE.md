@@ -104,20 +104,30 @@ Test-WSMan -ComputerName "YourServerIP" -Credential (Get-Credential)
   - **Full Backup**: Combined system state and AD objects
 - **Manual Execution**: Run backup jobs on-demand
 
-### 3. Active Directory Operations
+### 3. Restore Management
+- **Restore Jobs**: Create restore operations from existing backups
+- **Multiple Restore Types**:
+  - **System State Restore**: Restore complete system state using `wbadmin`
+  - **AD Objects Restore**: Import AD users, groups, and OUs from CSV files
+  - **Full Restore**: Combined system state and AD objects restoration
+- **Backup Version Selection**: Choose from available backup versions
+- **Restore History**: Track all restore operations with detailed logs
+
+### 4. Active Directory Operations
 - **User Management**: View and manage AD users
 - **Group Management**: View and manage AD groups
 - **Real-time Data**: Fetch current AD information via PowerShell
 
-### 4. Remote PowerShell Execution
+### 5. Remote PowerShell Execution
 - **Custom Commands**: Execute any PowerShell command remotely
 - **Timeout Control**: Configure execution timeouts
 - **Output Capture**: View command results and errors
 
-### 5. Monitoring & History
+### 6. Monitoring & History
 - **Backup History**: Track all backup operations with timestamps
+- **Restore History**: Monitor all restore operations and their outcomes
 - **Status Tracking**: Monitor job success/failure rates
-- **Detailed Logs**: View detailed output from backup operations
+- **Detailed Logs**: View detailed output from backup and restore operations
 
 ## 📱 Using the Web Interface
 
