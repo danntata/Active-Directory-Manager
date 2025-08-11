@@ -284,7 +284,134 @@ class ADManagerAPITester:
         
         return success
 
-    def test_delete_server(self):
+    def test_get_restore_jobs_empty(self):
+        """Test getting restore jobs (should be empty initially)"""
+        success, response = self.run_test(
+            "Get Restore Jobs (Empty)",
+            "GET",
+            "restore-jobs",
+            200
+        )
+        if success and isinstance(response, list):
+            print(f"   Found {len(response)} restore jobs")
+        return success
+
+    def test_create_restore_job(self):
+        """Test creating a restore job"""
+        if not self.server_id:
+            print("⚠️  Skipping restore job creation - no server ID available")
+            return True
+            
+        restore_data = {
+            "server_id": self.server_id,
+            "name": "Test Emergency Restore",
+            "restore_type": "ad_objects",
+            "backup_source": "C:\\ADBackups\\2025-01-11_120000"
+        }
+        
+        success, response = self.run_test(
+            "Create Restore Job",
+            "POST",
+            "restore-jobs",
+            200,
+            data=restore_data
+        )
+        
+        if success and 'id' in response:
+            self.restore_job_id = response['id']
+            print(f"   Created restore job with ID: {self.restore_job_id}")
+            print(f"   Job status: {response.get('status', 'unknown')}")
+        
+        return success
+
+    def test_get_restore_jobs_with_data(self):
+        """Test getting restore jobs after creating one"""
+        success, response = self.run_test(
+            "Get Restore Jobs (With Data)",
+            "GET",
+            "restore-jobs",
+            200
+        )
+        if success and isinstance(response, list):
+            print(f"   Found {len(response)} restore jobs")
+            if len(response) > 0:
+                print(f"   First job: {response[0].get('name', 'Unknown')}")
+        return success
+
+    def test_get_restore_history(self):
+        """Test getting restore history"""
+        success, response = self.run_test(
+            "Get Restore History",
+            "GET",
+            "restore-history",
+            200
+        )
+        if success and isinstance(response, list):
+            print(f"   Found {len(response)} restore history entries")
+        return success
+
+    def test_get_backup_versions(self):
+        """Test getting backup versions for a server"""
+        if not self.server_id:
+            print("⚠️  Skipping backup versions test - no server ID available")
+            return True
+            
+        success, response = self.run_test(
+            "Get Backup Versions",
+            "GET",
+            f"servers/{self.server_id}/backup-versions",
+            200
+        )
+        
+        if success:
+            versions_success = response.get('success', False)
+            versions = response.get('versions', [])
+            print(f"   Backup versions fetch successful: {versions_success}")
+            print(f"   Found {len(versions)} backup versions")
+        
+        return success
+
+    def test_run_backup_job(self):
+        """Test running a backup job (will fail but should handle gracefully)"""
+        if not self.job_id:
+            print("⚠️  Skipping backup job run - no job ID available")
+            return True
+            
+        success, response = self.run_test(
+            "Run Backup Job",
+            "POST",
+            f"backup-jobs/{self.job_id}/run",
+            200
+        )
+        
+        if success:
+            backup_success = response.get('success', False)
+            print(f"   Backup job execution successful: {backup_success}")
+            if not backup_success:
+                print(f"   Expected failure - no real Windows server available")
+        
+        return success
+
+    def test_run_restore_job(self):
+        """Test running a restore job (will fail but should handle gracefully)"""
+        if not self.restore_job_id:
+            print("⚠️  Skipping restore job run - no restore job ID available")
+            return True
+            
+        success, response = self.run_test(
+            "Run Restore Job",
+            "POST",
+            f"restore-jobs/{self.restore_job_id}/run",
+            200
+        )
+        
+        if success:
+            restore_success = response.get('success', False)
+            print(f"   Restore job execution successful: {restore_success}")
+            if not restore_success:
+                print(f"   Expected failure - no real Windows server available")
+        
+        return success
         """Test deleting a server (cleanup)"""
         if not self.server_id:
             print("⚠️  Skipping server deletion - no server ID available")
