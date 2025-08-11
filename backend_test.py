@@ -17,6 +17,7 @@ class ADManagerAPITester:
         self.tests_passed = 0
         self.server_id = None
         self.job_id = None
+        self.restore_job_id = None
 
     def run_test(self, name: str, method: str, endpoint: str, expected_status: int, data: Dict[Any, Any] = None) -> tuple:
         """Run a single API test"""
