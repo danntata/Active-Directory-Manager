@@ -345,6 +345,36 @@ async def get_ad_groups(server_id: str):
     except Exception as e:
         return {"success": False, "error": str(e)}
 
+# Models for Restore Operations
+class RestoreJob(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    server_id: str
+    name: str
+    restore_type: str  # "system_state", "ad_objects", "full"
+    backup_source: str  # path to backup or backup date
+    status: str = "scheduled"  # "scheduled", "running", "completed", "failed"
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+class RestoreJobCreate(BaseModel):
+    server_id: str
+    name: str
+    restore_type: str
+    backup_source: str
+
+class RestoreHistory(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    job_id: str
+    server_id: str
+    restore_type: str
+    backup_source: str
+    status: str
+    start_time: datetime
+    end_time: Optional[datetime] = None
+    output: str = ""
+    error_message: Optional[str] = None
+
 # Backup Management
 @api_router.post("/backup-jobs", response_model=BackupJob)
 async def create_backup_job(job_data: BackupJobCreate):
