@@ -176,7 +176,8 @@ class ADManagerAPITester:
             "Create Backup Job",
             "POST",
             "backup-jobs",
-            200
+            200,
+            data=job_data
         )
         
         if success and 'id' in response:
