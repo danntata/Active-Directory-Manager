@@ -412,6 +412,8 @@ class ADManagerAPITester:
                 print(f"   Expected failure - no real Windows server available")
         
         return success
+
+    def test_delete_server(self):
         """Test deleting a server (cleanup)"""
         if not self.server_id:
             print("⚠️  Skipping server deletion - no server ID available")
