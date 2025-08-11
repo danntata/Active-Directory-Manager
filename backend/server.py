@@ -499,6 +499,288 @@ async def get_backup_history():
     history = await db.backup_history.find().sort("start_time", -1).to_list(100)
     return [BackupHistory(**h) for h in history]
 
+# Restore Management
+@api_router.post("/restore-jobs", response_model=RestoreJob)
+async def create_restore_job(job_data: RestoreJobCreate):
+    job_dict = job_data.dict()
+    job = RestoreJob(**job_dict)
+    await db.restore_jobs.insert_one(job.dict())
+    return job
+
+@api_router.get("/restore-jobs", response_model=List[RestoreJob])
+async def get_restore_jobs():
+    jobs = await db.restore_jobs.find().to_list(1000)
+    return [RestoreJob(**job) for job in jobs]
+
+@api_router.post("/restore-jobs/{job_id}/run")
+async def run_restore_job(job_id: str):
+    job_doc = await db.restore_jobs.find_one({"id": job_id})
+    if not job_doc:
+        raise HTTPException(status_code=404, detail="Restore job not found")
+    
+    job = RestoreJob(**job_doc)
+    server_doc = await db.servers.find_one({"id": job.server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    # Create restore history entry
+    history = RestoreHistory(
+        job_id=job_id,
+        server_id=job.server_id,
+        restore_type=job.restore_type,
+        backup_source=job.backup_source,
+        status="running",
+        start_time=datetime.utcnow()
+    )
+    
+    try:
+        def run_restore():
+            session = WinRMManager.create_session(server)
+            
+            if job.restore_type == "system_state":
+                command = f"""
+                $backupPath = "{job.backup_source}"
+                if (!(Test-Path $backupPath)) {{
+                    Write-Error "Backup path not found: $backupPath"
+                    exit 1
+                }}
+                
+                # Get the latest backup version from the path
+                $backupVersions = wbadmin get versions -backupTarget:$backupPath
+                if ($backupVersions -eq $null) {{
+                    Write-Error "No backup versions found in $backupPath"
+                    exit 1
+                }}
+                
+                # Extract the latest version identifier (this is simplified - in real scenario you'd parse the output)
+                Write-Output "Starting System State restore from $backupPath"
+                wbadmin start systemstaterecovery -backupTarget:$backupPath -quiet
+                Write-Output "System State restore completed"
+                """
+                
+            elif job.restore_type == "ad_objects":
+                command = f"""
+                $backupPath = "{job.backup_source}"
+                if (!(Test-Path $backupPath)) {{
+                    Write-Error "Backup path not found: $backupPath"
+                    exit 1
+                }}
+                
+                Import-Module ActiveDirectory
+                
+                # Find CSV files in backup path
+                $usersCsv = Get-ChildItem -Path $backupPath -Name "ADUsers_*.csv" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                $groupsCsv = Get-ChildItem -Path $backupPath -Name "ADGroups_*.csv" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                $ousCsv = Get-ChildItem -Path $backupPath -Name "ADOUs_*.csv" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                
+                $restoreResults = @()
+                
+                # Restore Organizational Units first (they need to exist before users/groups)
+                if ($ousCsv) {{
+                    Write-Output "Restoring Organizational Units from $ousCsv"
+                    $ous = Import-Csv "$backupPath\\$ousCsv"
+                    foreach ($ou in $ous) {{
+                        try {{
+                            $existingOU = Get-ADOrganizationalUnit -Filter "Name -eq '$($ou.Name)'" -ErrorAction SilentlyContinue
+                            if (-not $existingOU) {{
+                                New-ADOrganizationalUnit -Name $ou.Name -Path $ou.DistinguishedName.Substring($ou.DistinguishedName.IndexOf(',') + 1) -ErrorAction Stop
+                                $restoreResults += "OU Created: $($ou.Name)"
+                            }} else {{
+                                $restoreResults += "OU Exists: $($ou.Name)"
+                            }}
+                        }} catch {{
+                            $restoreResults += "OU Failed: $($ou.Name) - $($_.Exception.Message)"
+                        }}
+                    }}
+                }}
+                
+                # Restore Groups
+                if ($groupsCsv) {{
+                    Write-Output "Restoring Groups from $groupsCsv"
+                    $groups = Import-Csv "$backupPath\\$groupsCsv"
+                    foreach ($group in $groups) {{
+                        try {{
+                            $existingGroup = Get-ADGroup -Filter "Name -eq '$($group.Name)'" -ErrorAction SilentlyContinue
+                            if (-not $existingGroup) {{
+                                New-ADGroup -Name $group.Name -GroupScope $group.GroupScope -GroupCategory $group.GroupCategory -ErrorAction Stop
+                                $restoreResults += "Group Created: $($group.Name)"
+                            }} else {{
+                                $restoreResults += "Group Exists: $($group.Name)"
+                            }}
+                        }} catch {{
+                            $restoreResults += "Group Failed: $($group.Name) - $($_.Exception.Message)"
+                        }}
+                    }}
+                }}
+                
+                # Restore Users
+                if ($usersCsv) {{
+                    Write-Output "Restoring Users from $usersCsv"
+                    $users = Import-Csv "$backupPath\\$usersCsv"
+                    foreach ($user in $users) {{
+                        try {{
+                            $existingUser = Get-ADUser -Filter "SamAccountName -eq '$($user.SamAccountName)'" -ErrorAction SilentlyContinue
+                            if (-not $existingUser) {{
+                                $securePassword = ConvertTo-SecureString "TempPassword123!" -AsPlainText -Force
+                                New-ADUser -SamAccountName $user.SamAccountName -Name $user.Name -DisplayName $user.DisplayName -EmailAddress $user.EmailAddress -AccountPassword $securePassword -Enabled $([bool]::Parse($user.Enabled)) -ErrorAction Stop
+                                $restoreResults += "User Created: $($user.SamAccountName)"
+                            }} else {{
+                                $restoreResults += "User Exists: $($user.SamAccountName)"
+                            }}
+                        }} catch {{
+                            $restoreResults += "User Failed: $($user.SamAccountName) - $($_.Exception.Message)"
+                        }}
+                    }}
+                }}
+                
+                Write-Output "AD Objects restore completed"
+                Write-Output "Restore Results:"
+                $restoreResults | ForEach-Object {{ Write-Output $_ }}
+                """
+                
+            else:  # full restore
+                command = f"""
+                $backupPath = "{job.backup_source}"
+                if (!(Test-Path $backupPath)) {{
+                    Write-Error "Backup path not found: $backupPath"
+                    exit 1
+                }}
+                
+                Write-Output "Starting Full Restore from $backupPath"
+                
+                # First restore System State
+                Write-Output "Step 1: Restoring System State"
+                $backupVersions = wbadmin get versions -backupTarget:$backupPath
+                if ($backupVersions -ne $null) {{
+                    wbadmin start systemstaterecovery -backupTarget:$backupPath -quiet
+                    Write-Output "System State restore completed"
+                }} else {{
+                    Write-Warning "No system state backup found, skipping system state restore"
+                }}
+                
+                # Then restore AD Objects
+                Write-Output "Step 2: Restoring AD Objects"
+                Import-Module ActiveDirectory
+                
+                # Find CSV files in backup path
+                $usersCsv = Get-ChildItem -Path $backupPath -Name "ADUsers_*.csv" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                $groupsCsv = Get-ChildItem -Path $backupPath -Name "ADGroups_*.csv" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                
+                $restoreResults = @()
+                
+                # Restore Groups first
+                if ($groupsCsv) {{
+                    $groups = Import-Csv "$backupPath\\$groupsCsv"
+                    foreach ($group in $groups) {{
+                        try {{
+                            $existingGroup = Get-ADGroup -Filter "Name -eq '$($group.Name)'" -ErrorAction SilentlyContinue
+                            if (-not $existingGroup) {{
+                                New-ADGroup -Name $group.Name -GroupScope $group.GroupScope -GroupCategory $group.GroupCategory -ErrorAction Stop
+                                $restoreResults += "Group Created: $($group.Name)"
+                            }}
+                        }} catch {{
+                            $restoreResults += "Group Failed: $($group.Name) - $($_.Exception.Message)"
+                        }}
+                    }}
+                }}
+                
+                # Then restore Users
+                if ($usersCsv) {{
+                    $users = Import-Csv "$backupPath\\$usersCsv"
+                    foreach ($user in $users) {{
+                        try {{
+                            $existingUser = Get-ADUser -Filter "SamAccountName -eq '$($user.SamAccountName)'" -ErrorAction SilentlyContinue
+                            if (-not $existingUser) {{
+                                $securePassword = ConvertTo-SecureString "TempPassword123!" -AsPlainText -Force
+                                New-ADUser -SamAccountName $user.SamAccountName -Name $user.Name -DisplayName $user.DisplayName -EmailAddress $user.EmailAddress -AccountPassword $securePassword -Enabled $([bool]::Parse($user.Enabled)) -ErrorAction Stop
+                                $restoreResults += "User Created: $($user.SamAccountName)"
+                            }}
+                        }} catch {{
+                            $restoreResults += "User Failed: $($user.SamAccountName) - $($_.Exception.Message)"
+                        }}
+                    }}
+                }}
+                
+                Write-Output "Full restore completed successfully"
+                $restoreResults | ForEach-Object {{ Write-Output $_ }}
+                """
+            
+            return WinRMManager.execute_command(session, command, timeout=3600)  # 60 minutes timeout for restore
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, run_restore)
+        
+        # Update history
+        history.end_time = datetime.utcnow()
+        history.status = "completed" if result['success'] else "failed"
+        history.output = result['stdout']
+        if not result['success']:
+            history.error_message = result['stderr']
+        
+        # Update job
+        await db.restore_jobs.update_one(
+            {"id": job_id}, 
+            {"$set": {"started_at": history.start_time, "completed_at": history.end_time, "status": history.status}}
+        )
+        
+        # Save history
+        await db.restore_history.insert_one(history.dict())
+        
+        return {
+            "success": result['success'],
+            "output": result['stdout'],
+            "error": result['stderr'],
+            "history_id": history.id
+        }
+        
+    except Exception as e:
+        history.end_time = datetime.utcnow()
+        history.status = "failed"
+        history.error_message = str(e)
+        await db.restore_history.insert_one(history.dict())
+        
+        return {
+            "success": False,
+            "output": "",
+            "error": str(e),
+            "history_id": history.id
+        }
+
+@api_router.get("/restore-history", response_model=List[RestoreHistory])
+async def get_restore_history():
+    history = await db.restore_history.find().sort("start_time", -1).to_list(100)
+    return [RestoreHistory(**h) for h in history]
+
+@api_router.get("/servers/{server_id}/backup-versions")
+async def get_backup_versions(server_id: str):
+    """Get available backup versions/dates for a server"""
+    server_doc = await db.servers.find_one({"id": server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    # Get backup jobs for this server to find backup paths
+    backup_jobs = await db.backup_jobs.find({"server_id": server_id}).to_list(100)
+    backup_history = await db.backup_history.find({"server_id": server_id, "status": "completed"}).sort("start_time", -1).to_list(100)
+    
+    backup_versions = []
+    
+    # Add backup history entries as available restore points
+    for history in backup_history:
+        job = next((j for j in backup_jobs if j["id"] == history["job_id"]), None)
+        if job:
+            backup_versions.append({
+                "id": history["id"],
+                "date": history["start_time"],
+                "type": job["backup_type"],
+                "path": job["destination_path"],
+                "status": history["status"],
+                "job_name": job["name"]
+            })
+    
+    return {"success": True, "versions": backup_versions}
+
 # Include router
 app.include_router(api_router)
 
