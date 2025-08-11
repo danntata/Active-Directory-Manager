@@ -119,6 +119,35 @@ function App() {
     }
   };
 
+  const fetchRestoreJobs = async () => {
+    try {
+      const response = await axios.get(`${API_BASE_URL}/api/restore-jobs`);
+      setRestoreJobs(response.data);
+    } catch (err) {
+      setError('Failed to fetch restore jobs');
+    }
+  };
+
+  const fetchRestoreHistory = async () => {
+    try {
+      const response = await axios.get(`${API_BASE_URL}/api/restore-history`);
+      setRestoreHistory(response.data);
+    } catch (err) {
+      setError('Failed to fetch restore history');
+    }
+  };
+
+  const fetchBackupVersions = async (serverId) => {
+    try {
+      const response = await axios.get(`${API_BASE_URL}/api/servers/${serverId}/backup-versions`);
+      if (response.data.success) {
+        setBackupVersions(response.data.versions);
+      }
+    } catch (err) {
+      setError('Failed to fetch backup versions');
+    }
+  };
+
   const createServer = async (e) => {
     e.preventDefault();
     setLoading(true);
