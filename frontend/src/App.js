@@ -1035,58 +1035,132 @@ function App() {
           {/* Monitoring Tab */}
           <TabsContent value="monitoring" className="space-y-6">
             <Card className="shadow-lg border-0 bg-white/70 backdrop-blur-sm">
-              <CardHeader className="bg-gradient-to-r from-orange-500 to-red-600 text-white rounded-t-lg">
+              <CardHeader className="bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-t-lg">
                 <CardTitle className="flex items-center gap-2">
                   <Calendar className="h-5 w-5" />
-                  Backup History & Monitoring
+                  Operations History & Monitoring
                 </CardTitle>
+                <CardDescription className="text-indigo-100">
+                  Track all backup and restore operations
+                </CardDescription>
               </CardHeader>
               <CardContent className="p-6">
-                <ScrollArea className="h-96">
-                  <div className="space-y-3">
-                    {backupHistory.map((history) => (
-                      <div key={history.id} className="p-4 bg-white rounded-lg border shadow-sm">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center gap-2">
-                            {getStatusIcon(history.status)}
-                            <span className="font-semibold">Backup Job</span>
+                <Tabs defaultValue="backup-history" className="mt-4">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="backup-history">Backup History ({backupHistory.length})</TabsTrigger>
+                    <TabsTrigger value="restore-history">Restore History ({restoreHistory.length})</TabsTrigger>
+                  </TabsList>
+
+                  <TabsContent value="backup-history">
+                    <ScrollArea className="h-96 mt-4">
+                      <div className="space-y-3">
+                        {backupHistory.map((history) => (
+                          <div key={history.id} className="p-4 bg-white rounded-lg border shadow-sm">
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2">
+                                {getStatusIcon(history.status)}
+                                <span className="font-semibold">Backup Operation</span>
+                              </div>
+                              {getStatusBadge(history.status)}
+                            </div>
+                            <div className="text-sm text-gray-500 space-y-1">
+                              <div>Started: {new Date(history.start_time).toLocaleString()}</div>
+                              {history.end_time && (
+                                <div>Completed: {new Date(history.end_time).toLocaleString()}</div>
+                              )}
+                              {history.error_message && (
+                                <div className="text-red-600">Error: {history.error_message}</div>
+                              )}
+                            </div>
+                            {history.output && (
+                              <Dialog>
+                                <DialogTrigger asChild>
+                                  <Button variant="outline" size="sm" className="mt-2">
+                                    <Download className="h-4 w-4 mr-1" />
+                                    View Output
+                                  </Button>
+                                </DialogTrigger>
+                                <DialogContent className="max-w-4xl">
+                                  <DialogHeader>
+                                    <DialogTitle>Backup Output</DialogTitle>
+                                  </DialogHeader>
+                                  <Textarea
+                                    value={history.output}
+                                    readOnly
+                                    rows={20}
+                                    className="font-mono text-sm"
+                                  />
+                                </DialogContent>
+                              </Dialog>
+                            )}
                           </div>
-                          {getStatusBadge(history.status)}
-                        </div>
-                        <div className="text-sm text-gray-500 space-y-1">
-                          <div>Started: {new Date(history.start_time).toLocaleString()}</div>
-                          {history.end_time && (
-                            <div>Completed: {new Date(history.end_time).toLocaleString()}</div>
-                          )}
-                          {history.error_message && (
-                            <div className="text-red-600">Error: {history.error_message}</div>
-                          )}
-                        </div>
-                        {history.output && (
-                          <Dialog>
-                            <DialogTrigger asChild>
-                              <Button variant="outline" size="sm" className="mt-2">
-                                <Download className="h-4 w-4 mr-1" />
-                                View Output
-                              </Button>
-                            </DialogTrigger>
-                            <DialogContent className="max-w-4xl">
-                              <DialogHeader>
-                                <DialogTitle>Backup Output</DialogTitle>
-                              </DialogHeader>
-                              <Textarea
-                                value={history.output}
-                                readOnly
-                                rows={20}
-                                className="font-mono text-sm"
-                              />
-                            </DialogContent>
-                          </Dialog>
+                        ))}
+                        {backupHistory.length === 0 && (
+                          <div className="text-center py-8 text-gray-500">
+                            <Database className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                            <p>No backup operations performed yet</p>
+                          </div>
                         )}
                       </div>
-                    ))}
-                  </div>
-                </ScrollArea>
+                    </ScrollArea>
+                  </TabsContent>
+
+                  <TabsContent value="restore-history">
+                    <ScrollArea className="h-96 mt-4">
+                      <div className="space-y-3">
+                        {restoreHistory.map((history) => (
+                          <div key={history.id} className="p-4 bg-white rounded-lg border shadow-sm">
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2">
+                                {getStatusIcon(history.status)}
+                                <span className="font-semibold">Restore Operation</span>
+                              </div>
+                              {getStatusBadge(history.status)}
+                            </div>
+                            <div className="text-sm text-gray-500 space-y-1">
+                              <div>Type: {history.restore_type}</div>
+                              <div>Source: {history.backup_source}</div>
+                              <div>Started: {new Date(history.start_time).toLocaleString()}</div>
+                              {history.end_time && (
+                                <div>Completed: {new Date(history.end_time).toLocaleString()}</div>
+                              )}
+                              {history.error_message && (
+                                <div className="text-red-600">Error: {history.error_message}</div>
+                              )}
+                            </div>
+                            {history.output && (
+                              <Dialog>
+                                <DialogTrigger asChild>
+                                  <Button variant="outline" size="sm" className="mt-2">
+                                    <Download className="h-4 w-4 mr-1" />
+                                    View Details
+                                  </Button>
+                                </DialogTrigger>
+                                <DialogContent className="max-w-4xl">
+                                  <DialogHeader>
+                                    <DialogTitle>Restore Operation Details</DialogTitle>
+                                  </DialogHeader>
+                                  <Textarea
+                                    value={history.output}
+                                    readOnly
+                                    rows={20}
+                                    className="font-mono text-sm"
+                                  />
+                                </DialogContent>
+                              </Dialog>
+                            )}
+                          </div>
+                        ))}
+                        {restoreHistory.length === 0 && (
+                          <div className="text-center py-8 text-gray-500">
+                            <RefreshCw className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                            <p>No restore operations performed yet</p>
+                          </div>
+                        )}
+                      </div>
+                    </ScrollArea>
+                  </TabsContent>
+                </Tabs>
               </CardContent>
             </Card>
           </TabsContent>
