@@ -234,6 +234,44 @@ function App() {
     setLoading(false);
   };
 
+  const createRestoreJob = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      await axios.post(`${API_BASE_URL}/api/restore-jobs`, restoreForm);
+      setSuccess('Restore job created successfully');
+      setRestoreForm({
+        server_id: '',
+        name: '',
+        restore_type: 'ad_objects',
+        backup_source: ''
+      });
+      fetchRestoreJobs();
+    } catch (err) {
+      setError('Failed to create restore job');
+    }
+    setLoading(false);
+  };
+
+  const runRestoreJob = async (jobId) => {
+    if (!window.confirm('Are you sure you want to run this restore? This may overwrite existing data.')) return;
+    
+    setLoading(true);
+    try {
+      const response = await axios.post(`${API_BASE_URL}/api/restore-jobs/${jobId}/run`);
+      if (response.data.success) {
+        setSuccess('Restore job completed successfully');
+      } else {
+        setError('Restore job failed: ' + response.data.error);
+      }
+      fetchRestoreJobs();
+      fetchRestoreHistory();
+    } catch (err) {
+      setError('Failed to run restore job');
+    }
+    setLoading(false);
+  };
+
   const executePowerShell = async (e) => {
     e.preventDefault();
     setLoading(true);
