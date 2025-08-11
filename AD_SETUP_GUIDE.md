@@ -263,7 +263,7 @@ winrm enumerate winrm/config/listener
 Test-WSMan localhost
 ```
 
-## 📋 Backup Types Explained
+## 📋 Backup & Restore Types Explained
 
 ### System State Backup
 - Uses Windows `wbadmin` utility
@@ -282,6 +282,46 @@ Test-WSMan localhost
 - Most comprehensive backup option
 - Takes longer but provides complete recovery options
 - Destination: Creates both system state files and CSV exports
+
+### System State Restore
+- Uses Windows `wbadmin` utility for restoration
+- Restores critical system files, registry, and AD database
+- Requires system restart in most cases
+- Source: Reads from system state backup files
+
+### AD Objects Restore  
+- Imports AD data from CSV files using PowerShell
+- Restores: Users, Groups, Organizational Units
+- Non-destructive - checks for existing objects before creation
+- Faster than full system restore
+- Source: Reads from CSV backup files
+
+### Full Restore
+- Combines System State and AD Objects restoration
+- Most comprehensive restore option
+- Restores both system-level and object-level data
+- May require system restart
+- Source: Uses both system state files and CSV exports
+
+## ⚠️ Important Restore Considerations
+
+### Before Running Restores
+1. **Test Environment**: Always test restores in a lab environment first
+2. **Domain Controller Isolation**: Consider isolating the DC during restore
+3. **Backup Verification**: Verify backup integrity before restore
+4. **Service Account Permissions**: Ensure restore account has necessary privileges
+
+### System State Restore Notes
+- **System Restart Required**: System state restores typically require a restart
+- **Authoritative vs Non-Authoritative**: Choose appropriate restore mode
+- **Domain Controller Considerations**: Be aware of USN rollback issues
+- **SYSVOL Restore**: May require additional SYSVOL synchronization
+
+### AD Objects Restore Notes
+- **Duplicate Prevention**: The system checks for existing objects before creation
+- **Password Reset**: Restored users get temporary passwords (`TempPassword123!`)
+- **Group Memberships**: Group memberships may need manual restoration
+- **Permissions**: Object permissions may need to be reapplied
 
 ## 🔄 Scheduling Format
 
