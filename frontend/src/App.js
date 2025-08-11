@@ -88,6 +88,8 @@ function App() {
     fetchServers();
     fetchBackupJobs();
     fetchBackupHistory();
+    fetchRestoreJobs();
+    fetchRestoreHistory();
   }, []);
 
   const fetchServers = async () => {
