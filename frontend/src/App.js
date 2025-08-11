@@ -39,6 +39,9 @@ function App() {
   const [servers, setServers] = useState([]);
   const [backupJobs, setBackupJobs] = useState([]);
   const [backupHistory, setBackupHistory] = useState([]);
+  const [restoreJobs, setRestoreJobs] = useState([]);
+  const [restoreHistory, setRestoreHistory] = useState([]);
+  const [backupVersions, setBackupVersions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
