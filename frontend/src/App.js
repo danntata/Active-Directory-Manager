@@ -72,6 +72,7 @@ function App() {
     restore_type: 'ad_objects',
     backup_source: ''
   });
+  // PowerShell execution state
   const [psForm, setPsForm] = useState({
     server_id: '',
     command: 'Get-Date',
