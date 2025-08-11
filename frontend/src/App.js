@@ -377,7 +377,7 @@ function App() {
         )}
 
         <Tabs defaultValue="servers" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-5 bg-white shadow-sm border">
+          <TabsList className="grid w-full grid-cols-6 bg-white shadow-sm border">
             <TabsTrigger value="servers" className="flex items-center gap-2">
               <Server className="h-4 w-4" />
               Servers
@@ -385,6 +385,10 @@ function App() {
             <TabsTrigger value="backups" className="flex items-center gap-2">
               <Database className="h-4 w-4" />
               Backups
+            </TabsTrigger>
+            <TabsTrigger value="restore" className="flex items-center gap-2">
+              <RefreshCw className="h-4 w-4" />
+              Restore
             </TabsTrigger>
             <TabsTrigger value="ad-management" className="flex items-center gap-2">
               <Users className="h-4 w-4" />
