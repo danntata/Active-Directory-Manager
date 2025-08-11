@@ -1,15 +1,27 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from fastapi.responses import JSONResponse
 import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional, Dict, Any
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import json
 
+# WinRM imports
+try:
+    import winrm
+    from winrm.protocol import Protocol
+    WINRM_AVAILABLE = True
+except ImportError:
+    WINRM_AVAILABLE = False
+    print("Warning: pywinrm not available. Install with: pip install pywinrm")
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -19,40 +31,445 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
-
-# Create a router with the /api prefix
+# Create the main app
+app = FastAPI(title="Active Directory Management System", version="1.0.0")
 api_router = APIRouter(prefix="/api")
 
+# Thread pool for blocking WinRM operations
+executor = ThreadPoolExecutor(max_workers=4)
 
-# Define Models
-class StatusCheck(BaseModel):
+# Models
+class WindowsServer(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    name: str
+    hostname: str
+    username: str
+    password: str
+    port: int = 5985
+    use_https: bool = False
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    last_connected: Optional[datetime] = None
+    status: str = "disconnected"
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class WindowsServerCreate(BaseModel):
+    name: str
+    hostname: str
+    username: str
+    password: str
+    port: int = 5985
+    use_https: bool = False
 
-# Add your routes to the router instead of directly to app
+class BackupJob(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    server_id: str
+    name: str
+    backup_type: str  # "system_state", "ad_objects", "full"
+    schedule: str  # cron-like format
+    destination_path: str
+    status: str = "scheduled"  # "scheduled", "running", "completed", "failed"
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    last_run: Optional[datetime] = None
+    next_run: Optional[datetime] = None
+
+class BackupJobCreate(BaseModel):
+    server_id: str
+    name: str
+    backup_type: str
+    schedule: str
+    destination_path: str
+
+class BackupHistory(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    job_id: str
+    server_id: str
+    status: str
+    start_time: datetime
+    end_time: Optional[datetime] = None
+    output: str = ""
+    error_message: Optional[str] = None
+
+class PowerShellCommand(BaseModel):
+    server_id: str
+    command: str
+    timeout: int = 300
+
+class ADUser(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    server_id: str
+    username: str
+    display_name: str
+    email: str
+    enabled: bool
+    last_logon: Optional[datetime] = None
+    created: Optional[datetime] = None
+
+# WinRM Connection Helper
+class WinRMManager:
+    @staticmethod
+    def create_session(server: WindowsServer):
+        if not WINRM_AVAILABLE:
+            raise HTTPException(status_code=500, detail="WinRM not available")
+        
+        protocol = 'https' if server.use_https else 'http'
+        endpoint = f"{protocol}://{server.hostname}:{server.port}/wsman"
+        
+        session = winrm.Session(
+            endpoint,
+            auth=(server.username, server.password),
+            transport='ntlm',
+            server_cert_validation='ignore' if server.use_https else 'validate'
+        )
+        return session
+    
+    @staticmethod
+    def execute_command(session, command: str, timeout: int = 300):
+        try:
+            result = session.run_ps(command, timeout=timeout)
+            return {
+                'exit_code': result.status_code,
+                'stdout': result.std_out.decode('utf-8') if result.std_out else '',
+                'stderr': result.std_err.decode('utf-8') if result.std_err else '',
+                'success': result.status_code == 0
+            }
+        except Exception as e:
+            return {
+                'exit_code': -1,
+                'stdout': '',
+                'stderr': str(e),
+                'success': False
+            }
+
+# Routes
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Active Directory Management System API", "winrm_available": WINRM_AVAILABLE}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+# Server Management
+@api_router.post("/servers", response_model=WindowsServer)
+async def create_server(server_data: WindowsServerCreate):
+    server_dict = server_data.dict()
+    server = WindowsServer(**server_dict)
+    
+    # Test connection
+    try:
+        def test_connection():
+            session = WinRMManager.create_session(server)
+            result = WinRMManager.execute_command(session, "Get-Date")
+            return result['success']
+        
+        loop = asyncio.get_event_loop()
+        is_connected = await loop.run_in_executor(executor, test_connection)
+        
+        if is_connected:
+            server.status = "connected"
+            server.last_connected = datetime.utcnow()
+        else:
+            server.status = "connection_failed"
+            
+    except Exception as e:
+        server.status = "connection_failed"
+    
+    await db.servers.insert_one(server.dict())
+    return server
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api_router.get("/servers", response_model=List[WindowsServer])
+async def get_servers():
+    servers = await db.servers.find().to_list(1000)
+    return [WindowsServer(**server) for server in servers]
 
-# Include the router in the main app
+@api_router.delete("/servers/{server_id}")
+async def delete_server(server_id: str):
+    result = await db.servers.delete_one({"id": server_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Server not found")
+    return {"message": "Server deleted successfully"}
+
+@api_router.post("/servers/{server_id}/test")
+async def test_server_connection(server_id: str):
+    server_doc = await db.servers.find_one({"id": server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    try:
+        def test_connection():
+            session = WinRMManager.create_session(server)
+            result = WinRMManager.execute_command(session, "Get-Date; Get-WindowsFeature -Name AD-Domain-Services")
+            return result
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, test_connection)
+        
+        # Update server status
+        update_data = {
+            "status": "connected" if result['success'] else "connection_failed",
+            "last_connected": datetime.utcnow() if result['success'] else server.last_connected
+        }
+        await db.servers.update_one({"id": server_id}, {"$set": update_data})
+        
+        return {
+            "success": result['success'],
+            "output": result['stdout'],
+            "error": result['stderr'],
+            "timestamp": datetime.utcnow()
+        }
+        
+    except Exception as e:
+        await db.servers.update_one({"id": server_id}, {"$set": {"status": "connection_failed"}})
+        return {
+            "success": False,
+            "output": "",
+            "error": str(e),
+            "timestamp": datetime.utcnow()
+        }
+
+# PowerShell Execution
+@api_router.post("/execute")
+async def execute_powershell(command_data: PowerShellCommand):
+    server_doc = await db.servers.find_one({"id": command_data.server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    try:
+        def execute_command():
+            session = WinRMManager.create_session(server)
+            return WinRMManager.execute_command(session, command_data.command, command_data.timeout)
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, execute_command)
+        
+        return {
+            "success": result['success'],
+            "exit_code": result['exit_code'],
+            "output": result['stdout'],
+            "error": result['stderr'],
+            "timestamp": datetime.utcnow()
+        }
+        
+    except Exception as e:
+        return {
+            "success": False,
+            "exit_code": -1,
+            "output": "",
+            "error": str(e),
+            "timestamp": datetime.utcnow()
+        }
+
+# AD Operations
+@api_router.get("/servers/{server_id}/ad/users")
+async def get_ad_users(server_id: str):
+    server_doc = await db.servers.find_one({"id": server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    powershell_command = """
+    Import-Module ActiveDirectory
+    Get-ADUser -Filter * -Properties DisplayName, EmailAddress, Enabled, LastLogonDate, Created | 
+    ConvertTo-Json -Depth 2
+    """
+    
+    try:
+        def get_users():
+            session = WinRMManager.create_session(server)
+            return WinRMManager.execute_command(session, powershell_command)
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, get_users)
+        
+        if result['success'] and result['stdout']:
+            try:
+                users_data = json.loads(result['stdout'])
+                if not isinstance(users_data, list):
+                    users_data = [users_data]
+                
+                users = []
+                for user in users_data:
+                    users.append({
+                        "username": user.get("SamAccountName", ""),
+                        "display_name": user.get("DisplayName", ""),
+                        "email": user.get("EmailAddress", ""),
+                        "enabled": user.get("Enabled", False),
+                        "last_logon": user.get("LastLogonDate"),
+                        "created": user.get("Created")
+                    })
+                
+                return {"success": True, "users": users}
+            except json.JSONDecodeError:
+                return {"success": False, "error": "Failed to parse user data", "output": result['stdout']}
+        else:
+            return {"success": False, "error": result['stderr'], "output": result['stdout']}
+            
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+@api_router.get("/servers/{server_id}/ad/groups")
+async def get_ad_groups(server_id: str):
+    server_doc = await db.servers.find_one({"id": server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    powershell_command = """
+    Import-Module ActiveDirectory
+    Get-ADGroup -Filter * -Properties Description, GroupCategory, GroupScope, Members | 
+    Select-Object Name, Description, GroupCategory, GroupScope, @{Name="MemberCount";Expression={$_.Members.Count}} |
+    ConvertTo-Json -Depth 2
+    """
+    
+    try:
+        def get_groups():
+            session = WinRMManager.create_session(server)
+            return WinRMManager.execute_command(session, powershell_command)
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, get_groups)
+        
+        if result['success'] and result['stdout']:
+            try:
+                groups_data = json.loads(result['stdout'])
+                if not isinstance(groups_data, list):
+                    groups_data = [groups_data]
+                
+                return {"success": True, "groups": groups_data}
+            except json.JSONDecodeError:
+                return {"success": False, "error": "Failed to parse groups data", "output": result['stdout']}
+        else:
+            return {"success": False, "error": result['stderr'], "output": result['stdout']}
+            
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+# Backup Management
+@api_router.post("/backup-jobs", response_model=BackupJob)
+async def create_backup_job(job_data: BackupJobCreate):
+    job_dict = job_data.dict()
+    job = BackupJob(**job_dict)
+    await db.backup_jobs.insert_one(job.dict())
+    return job
+
+@api_router.get("/backup-jobs", response_model=List[BackupJob])
+async def get_backup_jobs():
+    jobs = await db.backup_jobs.find().to_list(1000)
+    return [BackupJob(**job) for job in jobs]
+
+@api_router.post("/backup-jobs/{job_id}/run")
+async def run_backup_job(job_id: str):
+    job_doc = await db.backup_jobs.find_one({"id": job_id})
+    if not job_doc:
+        raise HTTPException(status_code=404, detail="Backup job not found")
+    
+    job = BackupJob(**job_doc)
+    server_doc = await db.servers.find_one({"id": job.server_id})
+    if not server_doc:
+        raise HTTPException(status_code=404, detail="Server not found")
+    
+    server = WindowsServer(**server_doc)
+    
+    # Create backup history entry
+    history = BackupHistory(
+        job_id=job_id,
+        server_id=job.server_id,
+        status="running",
+        start_time=datetime.utcnow()
+    )
+    
+    try:
+        def run_backup():
+            session = WinRMManager.create_session(server)
+            
+            if job.backup_type == "system_state":
+                command = f"""
+                $backupPath = "{job.destination_path}"
+                if (!(Test-Path $backupPath)) {{ New-Item -Path $backupPath -ItemType Directory -Force }}
+                wbadmin start systemstatebackup -backupTarget:$backupPath -quiet
+                """
+            elif job.backup_type == "ad_objects":
+                command = f"""
+                $backupPath = "{job.destination_path}"
+                if (!(Test-Path $backupPath)) {{ New-Item -Path $backupPath -ItemType Directory -Force }}
+                Import-Module ActiveDirectory
+                
+                # Export Users
+                Get-ADUser -Filter * -Properties * | Export-Csv "$backupPath\\ADUsers_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                
+                # Export Groups
+                Get-ADGroup -Filter * -Properties * | Export-Csv "$backupPath\\ADGroups_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                
+                # Export OUs
+                Get-ADOrganizationalUnit -Filter * -Properties * | Export-Csv "$backupPath\\ADOUs_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                
+                Write-Output "AD Objects backup completed successfully"
+                """
+            else:  # full backup
+                command = f"""
+                $backupPath = "{job.destination_path}"
+                if (!(Test-Path $backupPath)) {{ New-Item -Path $backupPath -ItemType Directory -Force }}
+                
+                # System State Backup
+                wbadmin start systemstatebackup -backupTarget:$backupPath -quiet
+                
+                # AD Objects Export
+                Import-Module ActiveDirectory
+                Get-ADUser -Filter * -Properties * | Export-Csv "$backupPath\\ADUsers_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                Get-ADGroup -Filter * -Properties * | Export-Csv "$backupPath\\ADGroups_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                Get-ADOrganizationalUnit -Filter * -Properties * | Export-Csv "$backupPath\\ADOUs_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv" -NoTypeInformation
+                
+                Write-Output "Full backup completed successfully"
+                """
+            
+            return WinRMManager.execute_command(session, command, timeout=1800)  # 30 minutes timeout
+        
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(executor, run_backup)
+        
+        # Update history
+        history.end_time = datetime.utcnow()
+        history.status = "completed" if result['success'] else "failed"
+        history.output = result['stdout']
+        if not result['success']:
+            history.error_message = result['stderr']
+        
+        # Update job
+        await db.backup_jobs.update_one(
+            {"id": job_id}, 
+            {"$set": {"last_run": datetime.utcnow(), "status": history.status}}
+        )
+        
+        # Save history
+        await db.backup_history.insert_one(history.dict())
+        
+        return {
+            "success": result['success'],
+            "output": result['stdout'],
+            "error": result['stderr'],
+            "history_id": history.id
+        }
+        
+    except Exception as e:
+        history.end_time = datetime.utcnow()
+        history.status = "failed"
+        history.error_message = str(e)
+        await db.backup_history.insert_one(history.dict())
+        
+        return {
+            "success": False,
+            "output": "",
+            "error": str(e),
+            "history_id": history.id
+        }
+
+@api_router.get("/backup-history", response_model=List[BackupHistory])
+async def get_backup_history():
+    history = await db.backup_history.find().sort("start_time", -1).to_list(100)
+    return [BackupHistory(**h) for h in history]
+
+# Include router
 app.include_router(api_router)
 
 app.add_middleware(
