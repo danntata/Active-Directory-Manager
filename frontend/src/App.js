@@ -65,7 +65,13 @@ function App() {
     destination_path: 'C:\\ADBackups'
   });
 
-  // PowerShell execution state
+  // Restore job form state
+  const [restoreForm, setRestoreForm] = useState({
+    server_id: '',
+    name: '',
+    restore_type: 'ad_objects',
+    backup_source: ''
+  });
   const [psForm, setPsForm] = useState({
     server_id: '',
     command: 'Get-Date',
