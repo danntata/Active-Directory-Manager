@@ -229,7 +229,8 @@ class ADManagerAPITester:
             "PowerShell Execution",
             "POST",
             "execute",
-            200
+            200,
+            data=ps_data
         )
         
         if success:
