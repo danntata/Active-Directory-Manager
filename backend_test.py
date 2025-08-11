@@ -100,7 +100,8 @@ class ADManagerAPITester:
             "Create Server",
             "POST",
             "servers",
-            200
+            200,
+            data=server_data
         )
         
         if success and 'id' in response:
