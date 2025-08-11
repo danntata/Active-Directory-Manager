@@ -652,6 +652,235 @@ function App() {
             </div>
           </TabsContent>
 
+          {/* Restore Tab */}
+          <TabsContent value="restore" className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Create Restore Job */}
+              <Card className="shadow-lg border-0 bg-white/70 backdrop-blur-sm">
+                <CardHeader className="bg-gradient-to-r from-orange-500 to-red-600 text-white rounded-t-lg">
+                  <CardTitle className="flex items-center gap-2">
+                    <RefreshCw className="h-5 w-5" />
+                    Create Restore Job
+                  </CardTitle>
+                  <CardDescription className="text-orange-100">
+                    Restore from backup versions
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <form onSubmit={createRestoreJob} className="space-y-4">
+                    <div>
+                      <Label htmlFor="restore_server">Server</Label>
+                      <Select 
+                        value={restoreForm.server_id} 
+                        onValueChange={(value) => {
+                          setRestoreForm({...restoreForm, server_id: value});
+                          fetchBackupVersions(value);
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a server" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {servers.filter(s => s.status === 'connected').map((server) => (
+                            <SelectItem key={server.id} value={server.id}>{server.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor="restore_name">Restore Job Name</Label>
+                      <Input
+                        id="restore_name"
+                        value={restoreForm.name}
+                        onChange={(e) => setRestoreForm({...restoreForm, name: e.target.value})}
+                        placeholder="e.g., Emergency Restore - Jan 2025"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="restore_type">Restore Type</Label>
+                      <Select value={restoreForm.restore_type} onValueChange={(value) => setRestoreForm({...restoreForm, restore_type: value})}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="system_state">System State</SelectItem>
+                          <SelectItem value="ad_objects">AD Objects Only</SelectItem>
+                          <SelectItem value="full">Full Restore</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor="backup_source">Backup Source Path</Label>
+                      <Input
+                        id="backup_source"
+                        value={restoreForm.backup_source}
+                        onChange={(e) => setRestoreForm({...restoreForm, backup_source: e.target.value})}
+                        placeholder="C:\ADBackups\2025-01-11_120000"
+                        required
+                      />
+                      <p className="text-sm text-gray-500 mt-1">Path to the backup folder containing the restore files</p>
+                    </div>
+                    
+                    {/* Available Backups for Selected Server */}
+                    {backupVersions.length > 0 && (
+                      <div>
+                        <Label>Available Backup Versions</Label>
+                        <ScrollArea className="h-32 mt-2 border rounded">
+                          <div className="space-y-2 p-2">
+                            {backupVersions.map((version, index) => (
+                              <div 
+                                key={index} 
+                                className="flex items-center justify-between p-2 bg-gray-50 rounded cursor-pointer hover:bg-gray-100"
+                                onClick={() => setRestoreForm({...restoreForm, backup_source: version.path})}
+                              >
+                                <div className="flex-1">
+                                  <div className="font-medium text-sm">{version.job_name}</div>
+                                  <div className="text-xs text-gray-500">
+                                    {new Date(version.date).toLocaleString()} - {version.type}
+                                  </div>
+                                </div>
+                                <Badge variant="outline" className="text-xs">{version.status}</Badge>
+                              </div>
+                            ))}
+                          </div>
+                        </ScrollArea>
+                      </div>
+                    )}
+                    
+                    <Button type="submit" disabled={loading} className="w-full bg-orange-600 hover:bg-orange-700">
+                      {loading ? <RefreshCw className="h-4 w-4 animate-spin mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
+                      Create Restore Job
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+              {/* Restore Jobs List */}
+              <Card className="shadow-lg border-0 bg-white/70 backdrop-blur-sm">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <RefreshCw className="h-5 w-5" />
+                    Restore Jobs
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <ScrollArea className="h-80">
+                    <div className="space-y-3">
+                      {restoreJobs.map((job) => (
+                        <div key={job.id} className="p-4 bg-white rounded-lg border shadow-sm">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="font-semibold">{job.name}</div>
+                            {getStatusBadge(job.status)}
+                          </div>
+                          <div className="text-sm text-gray-500 space-y-1">
+                            <div>Type: {job.restore_type}</div>
+                            <div>Source: {job.backup_source}</div>
+                            <div>Created: {new Date(job.created_at).toLocaleString()}</div>
+                            {job.started_at && (
+                              <div>Started: {new Date(job.started_at).toLocaleString()}</div>
+                            )}
+                          </div>
+                          <div className="flex gap-2 mt-3">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => runRestoreJob(job.id)}
+                              disabled={loading || job.status === 'running'}
+                              className="border-orange-200 text-orange-700 hover:bg-orange-50"
+                            >
+                              <Play className="h-4 w-4 mr-1" />
+                              {job.status === 'running' ? 'Running...' : 'Run Restore'}
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                      {restoreJobs.length === 0 && (
+                        <div className="text-center py-8 text-gray-500">
+                          <RefreshCw className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                          <p>No restore jobs created yet</p>
+                          <p className="text-sm">Create a restore job to recover from backups</p>
+                        </div>
+                      )}
+                    </div>
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Restore History */}
+            <Card className="shadow-lg border-0 bg-white/70 backdrop-blur-sm">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Calendar className="h-5 w-5" />
+                  Restore History
+                </CardTitle>
+                <CardDescription>
+                  Track all restore operations and their results
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ScrollArea className="h-96">
+                  <div className="space-y-3">
+                    {restoreHistory.map((history) => (
+                      <div key={history.id} className="p-4 bg-white rounded-lg border shadow-sm">
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            {getStatusIcon(history.status)}
+                            <span className="font-semibold">Restore Operation</span>
+                          </div>
+                          {getStatusBadge(history.status)}
+                        </div>
+                        <div className="text-sm text-gray-500 space-y-1">
+                          <div>Type: {history.restore_type}</div>
+                          <div>Source: {history.backup_source}</div>
+                          <div>Started: {new Date(history.start_time).toLocaleString()}</div>
+                          {history.end_time && (
+                            <div>Completed: {new Date(history.end_time).toLocaleString()}</div>
+                          )}
+                          {history.error_message && (
+                            <div className="text-red-600">Error: {history.error_message}</div>
+                          )}
+                        </div>
+                        {history.output && (
+                          <Dialog>
+                            <DialogTrigger asChild>
+                              <Button variant="outline" size="sm" className="mt-2">
+                                <Download className="h-4 w-4 mr-1" />
+                                View Details
+                              </Button>
+                            </DialogTrigger>
+                            <DialogContent className="max-w-4xl">
+                              <DialogHeader>
+                                <DialogTitle>Restore Operation Details</DialogTitle>
+                                <DialogDescription>
+                                  {history.restore_type} restore from {history.backup_source}
+                                </DialogDescription>
+                              </DialogHeader>
+                              <Textarea
+                                value={history.output}
+                                readOnly
+                                rows={20}
+                                className="font-mono text-sm"
+                              />
+                            </DialogContent>
+                          </Dialog>
+                        )}
+                      </div>
+                    ))}
+                    {restoreHistory.length === 0 && (
+                      <div className="text-center py-8 text-gray-500">
+                        <Calendar className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                        <p>No restore operations performed yet</p>
+                        <p className="text-sm">Restore history will appear here after running restore jobs</p>
+                      </div>
+                    )}
+                  </div>
+                </ScrollArea>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
           {/* AD Management Tab */}
           <TabsContent value="ad-management" className="space-y-6">
             <div className="grid grid-cols-1 gap-6">
